@@ -1,0 +1,116 @@
+import os 
+import torch as T
+import torch.nn as nn
+import torch.optim as optim
+import torch.nn.functional as F
+import numpy as np
+
+class ReplayBuffer():
+    def __init__(self,max_size, input_shape, n_actions):
+        self.mem_size = max_size
+        self.mem_cntr = 0
+        self.state_memory = np.zeros((self.mem_size, *input_shape), dtype = np.float32)
+        self.new_state_memory = np.zeros((self.mem_size, *input_shape), dtype = np.float32)
+        self.action_memory = np.zeros(self.mem_size, dtype = np.int64)
+        self.reward_memory = np.zeros(self.mem_size, dtype = np.float32)
+        self.terminal_memory = np.zeros(self.mem_size, dtype = np.uint8)
+
+    def store_transition(self, state, action, reward, state_, terminal):
+        index = self.mem_cntr & self.mem_size
+        self.state_memory[index] = state
+        self.new_state_memory[index] = state_
+        self.action_memory[index] = action
+        self.reward_memory[index] = reward
+        self.terminal_memory[index] = terminal
+        self.mem_cntr += 1
+
+    def sample_buffer(self, batch_size):
+        max_mem = min(self.mem_cntr, self.mem_size)
+        batch = np.random.choice(max_mem, batch_size, replace = False)
+
+        states = self.state_memory[batch]
+        actions = self.action_memory[batch]
+        rewards = self.reward_memory[batch]
+        states_ = self.new_state_memory[batch]
+        terminal = self.terminal_memory[batch]
+
+        return states, actions, rewards, states_, terminal
+
+class DuelingLinearDeepQNetwork(nn.Module):
+    def __init__(self, ALPHA, n_actions, name, input_dims, chkpt_dir='tmp/dueling_ dqn'):
+        super(DuelingLinearDeepQNetwork, self).__init__()
+
+        self.fc1 = nn.Linear(input_dims, 128)
+        self.fc2 = nn.Linear(128, 128)
+        self.V = nn.Linear(128, 1)
+        self.A = nn.Linear(128, n_actions)
+
+        self.optimizer = optim.Adam(self.parameters(), lr = ALPHA)
+        self.loss = nn.MSELoss()
+        self.device = T.device('cuda:0' if T.cuda.is_available() else 'cpu')
+        self.to(self.device)
+        self.checkpoint_file = os.path.join(self.chkpt_dir, name+'dueling_dqn')
+
+    def forward(self,state):
+        l1 = F.relu(self.fc1(state))
+        l2 = F.relu(self.fc2(l1))
+        V = self.V(l2)
+        A = self.A(l2)
+
+        return V, A 
+
+    def save_checkpoint(self):
+        print('... saving checkpoint ...')
+        T.save(self.state_dict(), self.checkpoint_file)
+
+    def load_checkpoint(self):
+        print('... loading checkpoint ...')
+        self.load_state_dict(T.load(self.checkpoint_file))
+
+class Agent():
+    def __init__(self, gamma, epsilon, alpha, n_actions, input_dims, 
+                 mem_size, batch_size, eps_min = 0.01, eps_dec = 5e-7,
+                 replace = 1000, chkpt_dir = 'tmp/dueling_dqn'):
+
+        self.gamma = gamma 
+        self.epsilon = epsilon
+        self.eps_min = eps_min
+        self.eps_dec = eps_dec
+        self.action_space = [i for i in range(n_actions)]
+        self.learn_step_counter = 0
+        self.replace_target_cnt = replace
+
+        self.memory = ReplayBuffer(mem_size, input_dims, n_actions)
+        self.q_eval = DuelingLinearDeepQNetwork(alpha,n_actions,
+                                                input_dims=input_dims,
+                                                name='q_eval',
+                                                chkpt_dir=chkpt_dir)
+        self.q_next = DuelingLinearD eepQNetwork(alpha,n_actions,
+                                                input_dims=input_dims,
+                                                name='q_next',
+                                                chkpt_dir=chkpt_dir)
+        
+        self.q_eval.load_checkpoint()
+        self.q_next.load_checkpoint()
+
+    def store_transition(self, state, action, reward, state_, done):
+        self.memory.store_transition(state, action, reward, state_, done)
+    
+    def choose_action(self,observation): 
+        if np.random.random() > self.epsilon: 
+            observation = observation[np.newaxis, :]
+            state = T.tensor(observation).to(self.q_eval.device)
+            _, advantage = self.q_eval.forward(state)
+            action = T.argmax(advantage).item()
+        else: 
+            action = np.random.choice(self.action_space)
+        
+        return action
+
+    def replace_target_network(self):
+
+
+
+
+
+
